@@ -25,4 +25,60 @@ await apply('catalogue pack-size prerequisite',read('supabase/migrations/2026092
 await apply('product archive and manager price',read('supabase/migrations/20261022090000_product_archive_and_manager_price.sql'));
 await apply('product archive migration rerun',read('supabase/migrations/20261022090000_product_archive_and_manager_price.sql'));
 await apply('product archive and price regression',read('supabase/tests/product_archive_and_price.sql'));
+await apply('existing late-payment fixture before fix',`do $$
+declare d bigint; m date:=date_trunc('month',now() at time zone 'Asia/Almaty')::date;
+begin
+insert into public.distributors(company,city,credit_limit,debt_adjustment)
+  values('Existing late-payment regression','Test',2000,1000) returning id into d;
+perform private.capture_monthly_opening_debts();
+insert into public.monthly_opening_debts(distributor_id,month_start,amount,credit_limit,closed_paid)
+  values(d,(m-interval '1 month')::date,1000,2000,0);
+insert into public.payments(distributor_id,amount,paid_at) values(d,100,m-1);
+end $$;`);
+await apply('backdated payment migration',read('supabase/migrations/20261104090000_backdated_payment_rollover.sql'));
+await apply('backdated payment migration rerun',read('supabase/migrations/20261104090000_backdated_payment_rollover.sql'));
+await apply('already-entered payment repaired exactly once',`do $$begin
+assert(select m.amount=900 from public.monthly_opening_debts m
+  join public.distributors d on d.id=m.distributor_id
+  where d.company='Existing late-payment regression'
+    and m.month_start=date_trunc('month',now() at time zone 'Asia/Almaty')::date),
+  'Existing late payment must repair the opening only once'; end $$;`);
+for (const file of ['monthly_debt_rollover.sql','edit_month_opening_debt.sql','backdated_payment_rollover.sql'])
+  await apply('after payment fix: '+file,read('supabase/tests/'+file));
+// Reproduce a data-only import: computed views accidentally became static tables.
+const notificationDefinition=(await db.query("select pg_get_viewdef('public.notifications'::regclass,true) as sql")).rows[0].sql;
+await apply('static table import fixture',`do $$declare d bigint; begin
+insert into public.distributors(company,city,credit_limit,debt_adjustment)
+  values('Static stats regression','Test',3000000,3000000) returning id into d;
+end $$;
+create temporary table frozen_stats as select * from public.distributor_stats;
+create temporary table frozen_orders as select * from public.order_totals;
+drop view public.notifications;
+drop view public.distributor_stats;
+drop view public.order_totals;
+create table public.order_totals as select * from frozen_orders;
+create table public.distributor_stats as select * from frozen_stats;
+create view public.notifications with(security_invoker=true) as ${notificationDefinition};
+insert into public.payments(distributor_id,amount,paid_at)
+  select id,1000000,current_date from public.distributors where company='Static stats regression';
+do $$begin assert(select debt=3000000 from public.distributor_stats
+  where company='Static stats regression'),'Fixture must reproduce the unchanged 3m debt';end $$;`);
+await apply('restore tables to live views',read('outputs/prod-db/20261104-restore-live-debt-view.sql'));
+await apply('restore live views rerun',read('outputs/prod-db/20261104-restore-live-debt-view.sql'));
+await apply('live debt and private snapshot regression',`do $$declare d bigint; p bigint; o uuid; begin
+select id into d from public.distributors where company='Static stats regression';
+assert(select debt=2000000 from public.distributor_stats where distributor_id=d),'3m minus existing 1m payment must be 2m';
+assert(select debt=3000000 from private.distributor_stats_snapshot_20261104 where distributor_id=d),'Original snapshot data must survive';
+assert not has_table_privilege('authenticated','private.distributor_stats_snapshot_20261104','select'),'Snapshot must not be exposed';
+assert position('snapshot_20261104' in pg_get_viewdef('public.notifications'::regclass,true))=0,'Dependent view must use live objects';
+insert into public.payments(distributor_id,amount,paid_at) values(d,1000000,current_date);
+assert(select debt=1000000 from public.distributor_stats where distributor_id=d),'New payments must update immediately';
+insert into public.products(name,barcode,base_price) values('Live total','live-total-regression',100) returning id into p;
+insert into public.orders(distributor_id,status) values(d,'pending') returning id into o;
+insert into public.order_items(order_id,product_id,qty,unit_price) values(o,p,2,100);
+assert(select total=200 from public.order_totals where order_id=o),'Order totals must include new lines immediately';
+assert(select debt=1000200 from public.distributor_stats where distributor_id=d),'Pending orders must update credit debt';
+end $$;`);
+for (const file of ['pending_order_debt.sql','edit_month_opening_debt.sql','backdated_payment_rollover.sql'])
+  await apply('restored live views: '+file,read('supabase/tests/'+file));
 await db.close();
