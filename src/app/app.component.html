@@ -339,17 +339,18 @@
           </article>
           <article>
             <span>Нақты қарыз</span>
-            <strong [class.overdue]="selectedDetailDistributor()!.debt > selectedDetailDistributor()!.creditLimit">
-              {{ selectedDetailDistributor()!.debt | kzt }}
+            <strong [class.overdue]="detailFinancials() && detailFinancials()!.debt > detailFinancials()!.creditLimit">
+              {{ detailFinancials() ? (detailFinancials()!.debt | kzt) : '—' }}
             </strong>
-            <small [class.overdue]="selectedDetailDistributor()!.debt > selectedDetailDistributor()!.creditLimit">
-              {{ selectedDetailDistributor()!.debt > selectedDetailDistributor()!.creditLimit ? 'Лимит асылды' : 'Лимит ішінде' }}
+            <small *ngIf="detailFinancials()" [class.overdue]="detailFinancials()!.debt > detailFinancials()!.creditLimit">
+              {{ detailFinancials()!.debt > detailFinancials()!.creditLimit ? 'Лимит асылды' : 'Лимит ішінде' }}
             </small>
+            <small *ngIf="detailActiveMonth() !== 'all'">{{ monthLabel(detailActiveMonth()) }}</small>
           </article>
           <article>
             <span>Кредит лимиті</span>
-            <strong>{{ selectedDetailDistributor()!.creditLimit | kzt }}</strong>
-            <small>Қалды: {{ (selectedDetailDistributor()!.creditLimit - selectedDetailDistributor()!.debt) | kzt }}</small>
+            <strong>{{ detailFinancials() ? (detailFinancials()!.creditLimit | kzt) : '—' }}</strong>
+            <small *ngIf="detailFinancials()">Қалды: {{ (detailFinancials()!.creditLimit - detailFinancials()!.debt) | kzt }}</small>
           </article>
         </div>
 
@@ -370,7 +371,7 @@
             <button type="button"
               class="month-tab"
               [class.active]="detailActiveMonth() === 'all'"
-              (click)="detailActiveMonth.set('all')">
+              (click)="changeDetailMonth('all')">
               <span class="mtab-name">Барлығы</span>
               <span class="mtab-badge" *ngIf="distributorDetailOrders().length > 0">{{ distributorDetailOrders().length }}</span>
             </button>
@@ -381,13 +382,23 @@
               class="month-tab"
               [class.active]="detailActiveMonth() === m"
               [class.has-data]="!!detailMonthStats()[m]"
-              (click)="detailActiveMonth.set(m)">
+              [disabled]="m > debtCurrentMonth"
+              (click)="changeDetailMonth(m)">
               <span class="mtab-name">{{ monthLabel(m) }}</span>
               <span class="mtab-badge" *ngIf="detailMonthStats()[m]">{{ detailMonthStats()[m].orderCount }}</span>
             </button>
 
           </div>
         </div>
+
+        <p *ngIf="detailActiveMonth() !== 'all' && detailMonthlyDebtService.loading()">Айлық есеп жүктелуде…</p>
+        <p *ngIf="detailActiveMonth() !== 'all' && detailMonthlyDebtService.error()" role="alert">
+          {{ detailMonthlyDebtService.error() }}
+          <button type="button" (click)="changeDetailMonth(detailActiveMonth())">Қайта көру</button>
+        </p>
+        <p *ngIf="detailActiveMonth() !== 'all' && !detailMonthlyDebtService.loading() && !detailMonthlyDebtService.error() && !detailFinancials()">
+          Бұл айдың қарыз есебі сақталмаған.
+        </p>
 
         <!-- ══ ТАҢДАЛҒАН АЙ МАЗМҰНЫ ══ -->
         <ng-container *ngIf="detailActiveMonth() !== 'all'">

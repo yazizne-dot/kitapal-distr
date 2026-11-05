@@ -425,6 +425,8 @@ export class AppComponent implements OnInit, OnDestroy {
   // Distributor detail view
   distributorDetailId = signal<number | null>(null);
   detailActiveMonth = signal<string>('all'); // 'all' | '2026-01' | '2026-07' etc.
+  // Separate request state keeps the distributor card independent of the debts screen.
+  readonly detailMonthlyDebtService = new MonthlyDebtService();
 
   // Discount editing (admin only)
   editingDiscountDistId = signal<number | null>(null);
@@ -598,6 +600,8 @@ export class AppComponent implements OnInit, OnDestroy {
       this.messageService.load(),
       this.notificationService.load(),
       this.monthlyDebtService.load(this.debtMonth()),
+      ...(this.distributorDetailId() && this.detailActiveMonth() !== 'all'
+        ? [this.detailMonthlyDebtService.load(this.detailActiveMonth())] : []),
     ]);
     this.products.set(this.productService.products().map(p => ({
       id: p.id, barcode: p.barcode, name: p.name, publisher: p.publisher,
@@ -902,6 +906,23 @@ export class AppComponent implements OnInit, OnDestroy {
     const id = this.distributorDetailId();
     return id ? this.effectiveDistributors().find(d => d.id === id) ?? null : null;
   });
+
+  readonly detailFinancials = computed(() => {
+    const distributor = this.selectedDetailDistributor();
+    if (!distributor) return null;
+    if (this.detailActiveMonth() === 'all') {
+      return { debt: distributor.debt, creditLimit: distributor.creditLimit };
+    }
+    if (this.detailMonthlyDebtService.loading() || this.detailMonthlyDebtService.error()) return null;
+    const row = this.detailMonthlyDebtService.rows().find(item => item.distributor_id === distributor.id);
+    return row ? { debt: row.debt, creditLimit: row.credit_limit } : null;
+  });
+
+  async changeDetailMonth(month: string): Promise<void> {
+    if (month !== 'all' && (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || month > this.debtCurrentMonth)) return;
+    this.detailActiveMonth.set(month);
+    if (month !== 'all') await this.detailMonthlyDebtService.load(month);
+  }
 
   distributorDetailOrders = computed(() => {
     const id = this.distributorDetailId();
