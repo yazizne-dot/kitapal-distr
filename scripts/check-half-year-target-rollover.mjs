@@ -11,7 +11,7 @@ const checks = [
   ['service exports periodLabel', files.service, 'export function periodLabel(period: string): string {'],
   ['service exports missingTargetDistributorIds', files.service, 'export function missingTargetDistributorIds(distributorIds: number[], coveredIds: number[]): number[] {'],
   ['service exposes public currentPeriod', files.service, 'currentPeriod(): string {'],
-  ['service sets a single target', files.service, 'async setTarget(distributorId: number, period: string, amount: number): Promise<string | null> {'],
+  ['service sets a single target', files.service, 'async setTarget(distributorId: number, period: string, amount: number, historicalPaid: number): Promise<string | null> {'],
   ['service backfills missing targets', files.service, 'async ensureCurrentPeriodTargets(): Promise<string | null> {'],
   ['service inserts backfilled targets', files.service, '.insert(missingIds.map((id) => ({ distributor_id: id, period, amount: 0 })));'],
   ['component target editing signal', files.component, 'editingTargetDistId = signal<number | null>(null)'],

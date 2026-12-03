@@ -98,7 +98,7 @@
         <article>
           <span>Орындалған сома</span>
           <strong>{{ totalPaid() | kzt }}</strong>
-          <small>Тіркелген төлемдер</small>
+          <small>Мақсатқа есептелген төлемдер</small>
           <small>{{ totalPaid() / totalTarget() | percent }}</small>
         </article>
         <article>
@@ -123,7 +123,7 @@
             <label *ngFor="let item of visibleDistributors()">
               <span>{{ item.city }} · {{ item.company }}</span>
               <b>{{ paymentProgress(item) | percent }}</b>
-              <i><em [style.width.%]="paymentProgress(item) * 100"></em></i>
+              <i><em [style.width.%]="paymentProgressBarWidth(item)"></em></i>
             </label>
           </div>
         </article>
@@ -196,16 +196,22 @@
             <td>{{ item.company }}</td>
             <td>
               <ng-container *ngIf="role() === 'admin' && editingTargetDistId() === item.id; else targetView">
-                <input type="number" class="discount-edit-input" [(ngModel)]="editTargetStr" min="0" step="1000">
-                <button type="button" class="btn-discount-save" title="Сақтау" (click)="saveTarget(item.id)">✓</button>
-                <button type="button" class="btn-discount-cancel" title="Бас тарту" (click)="editingTargetDistId.set(null)">✕</button>
+                <input type="number" class="discount-edit-input" [(ngModel)]="editTargetStr" aria-label="Мақсат сомасы" min="0" step="1000" [disabled]="targetSaving()">
+                <label>
+                  Бұрынғы төлемдер
+                  <input type="number" class="discount-edit-input" [(ngModel)]="editHistoricalGoalPaid"
+                         min="0" step="0.01" [disabled]="targetSaving()">
+                </label>
+                <button type="button" class="btn-discount-save" title="Сақтау" [disabled]="targetSaving()" (click)="saveTarget(item.id)">✓</button>
+                <button type="button" class="btn-discount-cancel" title="Бас тарту" [disabled]="targetSaving()" (click)="editingTargetDistId.set(null)">✕</button>
+                <small *ngIf="targetSaveError" role="alert">{{ targetSaveError }}</small>
               </ng-container>
               <ng-template #targetView>
                 {{ item.target | kzt }}
                 <button type="button" class="btn-discount-edit" *ngIf="role() === 'admin'" title="Мақсатты өзгерту" (click)="startEditTarget(item)">✎</button>
               </ng-template>
             </td>
-            <td>{{ (paymentsByDist().get(item.id) ?? 0) | kzt }}</td>
+            <td>{{ goalPaidAmount(item) | kzt }}</td>
             <td>
               <ng-container *ngIf="role() === 'admin' && editingDiscountDistId() === item.id; else discountView">
                 <input type="number" class="discount-edit-input" [(ngModel)]="editDiscountStr" min="0" max="100" step="1">%
@@ -217,7 +223,7 @@
                 <button type="button" class="btn-discount-edit" *ngIf="role() === 'admin'" title="Жеңілдікті өзгерту" (click)="startEditDiscount(item)">✎</button>
               </ng-template>
             </td>
-            <td><span class="badge">{{ paymentProgress(item) | percent }}</span></td>
+            <td><span class="badge">{{ paymentProgress(item) | percent:'1.0-1' }}</span></td>
           </tr>
         </tbody>
       </table>
@@ -252,7 +258,7 @@
             <div class="card-progress">
               <strong class="card-paid-amount">{{ (paymentsByDist().get(item.id) ?? 0) | kzt }} төленді</strong>
               <div class="card-progress-bar" *ngIf="item.target > 0">
-                <div class="card-progress-fill" [style.width.%]="paymentProgress(item) * 100"></div>
+                <div class="card-progress-fill" [style.width.%]="paymentProgressBarWidth(item)"></div>
               </div>
               <small *ngIf="item.target > 0; else missingPaymentTarget">{{ paymentProgress(item) | percent:'1.1-1' }} мақсат орындалды</small>
               <ng-template #missingPaymentTarget><small>6 айлық мақсат қойылмаған</small></ng-template>
@@ -357,7 +363,7 @@
         <!-- Прогресс -->
         <div class="dist-progress-panel">
           <div class="dist-progress-bar">
-            <div class="dist-progress-fill" [style.width.%]="paymentProgress(selectedDetailDistributor()!) * 100"></div>
+            <div class="dist-progress-fill" [style.width.%]="paymentProgressBarWidth(selectedDetailDistributor()!)"></div>
           </div>
           <span>{{ paymentProgress(selectedDetailDistributor()!) | percent }} · мақсат {{ selectedDetailDistributor()!.target | kzt }}</span>
         </div>
@@ -1201,7 +1207,7 @@
       </p>
 
       <!-- Жалпы қорытынды -->
-      <div class="debt-summary-strip" *ngIf="!monthlyDebtService.loading() && !monthlyDebtService.error()">
+      <div class="debt-summary-strip" *ngIf="debtRows().length">
         <article>
           <span>Жалпы қарыз</span>
           <strong class="debt-total-val">{{ monthlyTotalDebt() | kzt }}</strong>
@@ -1216,7 +1222,7 @@
         </article>
       </div>
 
-      <table>
+      <table *ngIf="debtRows().length">
         <thead>
           <tr>
             <th>Дистрибьютор</th>
@@ -1280,6 +1286,21 @@
 
       <!-- Төлемдер тарихы -->
       <p *ngIf="!monthlyDebtService.loading() && !monthlyDebtService.error() && !debtRows().length">Бұл ай бойынша сақталған есеп жоқ.</p>
+      <section class="payment-history" *ngIf="historicalMonthlyPaymentRows().length">
+        <h3>Бұрынғы төлемдер</h3>
+        <table>
+          <thead>
+            <tr><th>Дистрибьютор</th><th>Қала</th><th>Төленді</th></tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let payment of historicalMonthlyPaymentRows()">
+              <td>{{ payment.company }}</td>
+              <td>{{ payment.city }}</td>
+              <td>{{ payment.amount | kzt }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
       <div class="payment-history">
         <div class="pay-hist-header">
           <h3>Төлемдер тарихы
@@ -1292,7 +1313,7 @@
                 [ngModel]="paymentFilterDistId()"
                 (ngModelChange)="paymentFilterDistId.set(+$event)">
                 <option value="0">— Барлығы —</option>
-                <option *ngFor="let d of visibleDistributors()" [value]="d.id">{{ d.company }}</option>
+                <option *ngFor="let d of paymentFilterDistributors()" [value]="d.id">{{ d.company }}</option>
               </select>
             </label>
             <span class="pay-filter-total" *ngIf="filteredPayments().length > 0">

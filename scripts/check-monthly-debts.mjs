@@ -6,7 +6,13 @@ let calls = [];
 let resolveFirst;
 let serverError = null;
 const signal = value => { const f = () => value; f.set = next => value = next; return f; };
-const supabase = {rpc: async (_name, args) => {
+const supabase = {from: table => {
+  assert.equal(table, 'historical_monthly_payments');
+  return { select: () => ({ eq: async (_column, month) => ({
+    data: month === '2026-10-01' ? [{distributor_id: '1', amount: '3000.00'}] : [],
+    error: null,
+  }) }) };
+}, rpc: async (_name, args) => {
   calls.push(args.requested_month);
   if (calls.length === 1) return new Promise(resolve => resolveFirst = resolve);
   if (serverError) return {data: null, error: serverError};
@@ -19,6 +25,7 @@ const service = new exports.MonthlyDebtService();
 const first = service.load('2026-09');
 await service.load('2026-10');
 assert.equal(service.rows()[0].paid, 200);
+assert.deepEqual(service.historicalPayments(), [{distributor_id: 1, amount: 3000}]);
 assert.equal(service.rows()[0].debt, 1100);
 resolveFirst({data: [{distributor_id: 1, debt: 999}], error: null});
 await first;
@@ -28,6 +35,7 @@ serverError = {message: 'Missing RPC'};
 await service.load('2026-08');
 assert.deepEqual(service.rows(), [], 'failed months must not display amounts from another month');
 assert.ok(service.error());
+assert.deepEqual(service.historicalPayments(), []);
 assert.equal(service.loading(), false);
 serverError = null;
 await service.load('2026-10');

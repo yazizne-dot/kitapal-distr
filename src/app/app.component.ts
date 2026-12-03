@@ -41,6 +41,7 @@ type Distributor = {
   discount: number;
   creditLimit: number;
   debt: number;
+  historicalGoalPaid?: number;
   openingDebt?: number;
   phone: string;
 };
@@ -351,7 +352,14 @@ export class AppComponent implements OnInit, OnDestroy {
     return this.monthlyDebtService.rows().flatMap(row => {
       const d = visible.get(row.distributor_id);
       return d ? [{ ...d, debt: row.debt, openingDebt: row.opening_debt, paid: row.paid, creditLimit: row.credit_limit }] : [];
-    });
+    }).sort((a, b) => a.company.localeCompare(b.company, 'kk'));
+  });
+  readonly historicalMonthlyPaymentRows = computed(() => {
+    const visible = new Map(this.visibleDistributors().map(d => [d.id, d]));
+    return this.monthlyDebtService.historicalPayments().flatMap(payment => {
+      const distributor = visible.get(payment.distributor_id);
+      return distributor ? [{ ...payment, company: distributor.company, city: distributor.city }] : [];
+    }).sort((a, b) => a.company.localeCompare(b.company, 'kk'));
   });
   readonly monthlyTotalDebt = computed(() => this.debtRows().reduce((sum, d) => sum + d.debt, 0));
   readonly monthlyTotalPaid = computed(() => this.debtRows().reduce((sum, d) => sum + d.paid, 0));
@@ -435,6 +443,10 @@ export class AppComponent implements OnInit, OnDestroy {
   // Target editing (admin only)
   editingTargetDistId = signal<number | null>(null);
   editTargetStr = '';
+  editHistoricalGoalPaid: number | null = 0;
+  readonly targetSaving = signal(false);
+  targetSaveError = '';
+  private editingTargetPeriod = '';
 
   // Payment recording
   paymentModalOpen = signal(false);
@@ -617,6 +629,7 @@ export class AppComponent implements OnInit, OnDestroy {
         id: d.id, company: d.company, city: d.city, manager: '',
         target: s?.target ?? 0, achieved: s?.achieved ?? 0,
         discount: d.discount, creditLimit: d.credit_limit, debt: s?.debt ?? 0,
+        historicalGoalPaid: this.distributorService.historicalGoalPayments().get(d.id),
         openingDebt: this.distributorService.openingDebts().get(d.id),
         phone: d.phone,
       };
@@ -716,6 +729,10 @@ export class AppComponent implements OnInit, OnDestroy {
     return all;
   });
 
+  readonly paymentFilterDistributors = computed(() =>
+    [...this.visibleDistributors()].sort((a, b) => a.company.localeCompare(b.company, 'kk'))
+  );
+
   selectedDistributor = computed(() =>
     this.effectiveDistributors().find((item) => item.id === this.selectedDistributorId()) ?? this.effectiveDistributors()[0]
   );
@@ -761,7 +778,7 @@ export class AppComponent implements OnInit, OnDestroy {
   totalAchieved = computed(() => this.visibleDistributors().reduce((sum, d) => sum + d.achieved, 0));
   totalDebt = computed(() => this.visibleDistributors().reduce((sum, d) => sum + d.debt, 0));
   totalCredit = computed(() => this.visibleDistributors().reduce((sum, d) => sum + d.creditLimit, 0));
-  totalPaid = computed(() => this.visibleDistributors().reduce((sum, d) => sum + (this.paymentsByDist().get(d.id) ?? 0), 0));
+  totalPaid = computed(() => this.visibleDistributors().reduce((sum, d) => sum + this.goalPaidAmount(d), 0));
 
   categories = computed(() => ['Барлығы', ...new Set(this.products().map((p) => p.category))]);
   filteredProducts = computed(() => {
@@ -1232,17 +1249,44 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   startEditTarget(d: Distributor): void {
+    if (this.targetSaving()) return;
     this.editingTargetDistId.set(d.id);
+    this.editingTargetPeriod = this.distributorService.currentPeriod();
     this.editTargetStr = String(d.target);
+    this.editHistoricalGoalPaid = d.historicalGoalPaid ?? 0;
+    this.targetSaveError = '';
   }
 
   async saveTarget(distId: number): Promise<void> {
-    if (this.role() !== 'admin') return;
-    const amount = parseFloat(this.editTargetStr);
-    if (isNaN(amount) || amount < 0) return;
-    await this.distributorService.setTarget(distId, this.distributorService.currentPeriod(), amount);
-    await this.reloadAll();
-    this.editingTargetDistId.set(null);
+    if (this.role() !== 'admin' || this.targetSaving() || this.editingTargetDistId() !== distId) return;
+    const period = this.distributorService.currentPeriod();
+    if (period !== this.editingTargetPeriod) {
+      this.targetSaveError = 'Мақсат кезеңі ауысты. Өңдеуді қайта ашыңыз.';
+      return;
+    }
+
+    const amount = Number(this.editTargetStr);
+    const historicalPaid = this.editHistoricalGoalPaid;
+    if (!String(this.editTargetStr ?? '').trim() || !Number.isFinite(amount) ||
+        historicalPaid === null || !Number.isFinite(historicalPaid) ||
+        amount < 0 || amount > 999999999999.99 || historicalPaid < 0 || historicalPaid > 999999999999.99) {
+      this.targetSaveError = 'Мақсат пен бұрынғы төлем сомасын дұрыс енгізіңіз.';
+      return;
+    }
+
+    this.targetSaving.set(true);
+    this.targetSaveError = '';
+    try {
+      const error = await this.distributorService.setTarget(distId, period, amount, historicalPaid);
+      if (error) {
+        this.targetSaveError = 'Мақсат сақталмады. ' + error;
+        return;
+      }
+      await this.reloadAll();
+      this.editingTargetDistId.set(null);
+    } finally {
+      this.targetSaving.set(false);
+    }
   }
 
   async createNewPeriodTargets(): Promise<void> {
@@ -1484,9 +1528,17 @@ export class AppComponent implements OnInit, OnDestroy {
     return distributor.target ? distributor.achieved / distributor.target : 0;
   }
 
+  goalPaidAmount(distributor: Distributor): number {
+    return (this.paymentsByDist().get(distributor.id) ?? 0) + (distributor.historicalGoalPaid ?? 0);
+  }
+
   paymentProgress(distributor: Distributor): number {
-    const paid = this.paymentsByDist().get(distributor.id) ?? 0;
-    return distributor.target ? Math.min(1, paid / distributor.target) : 0;
+    const paid = this.goalPaidAmount(distributor);
+    return distributor.target ? paid / distributor.target : 0;
+  }
+
+  paymentProgressBarWidth(distributor: Distributor): number {
+    return Math.min(100, this.paymentProgress(distributor) * 100);
   }
 
   async createOrder(): Promise<void> {

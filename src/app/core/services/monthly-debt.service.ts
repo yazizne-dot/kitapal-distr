@@ -9,8 +9,14 @@ export interface MonthlyDebt {
   credit_limit: number;
 }
 
+interface HistoricalMonthlyPayment {
+  distributor_id: number;
+  amount: number;
+}
+
 @Injectable({ providedIn: 'root' })
 export class MonthlyDebtService {
+  readonly historicalPayments = signal<HistoricalMonthlyPayment[]>([]);
   readonly rows = signal<MonthlyDebt[]>([]);
   readonly loading = signal(false);
   readonly error = signal('');
@@ -36,9 +42,19 @@ export class MonthlyDebtService {
     this.loading.set(true);
     this.error.set('');
     this.rows.set([]);
+    this.historicalPayments.set([]);
     try {
-      const { data, error } = await supabase.rpc('monthly_debt_report', { requested_month: `${month}-01` });
+      const monthStart = `${month}-01`;
+      const [{ data, error }, historical] = await Promise.all([
+        supabase.rpc('monthly_debt_report', { requested_month: monthStart }),
+        supabase.from('historical_monthly_payments').select('distributor_id,amount').eq('month_start', monthStart),
+      ]);
       if (request !== this.request) return;
+      if (!historical.error) {
+        this.historicalPayments.set((historical.data ?? []).map(row => ({
+          distributor_id: Number(row.distributor_id), amount: Number(row.amount),
+        })));
+      }
       if (error) throw error;
       this.rows.set((data ?? []).map((row: MonthlyDebt) => ({
         distributor_id: Number(row.distributor_id), opening_debt: Number(row.opening_debt),

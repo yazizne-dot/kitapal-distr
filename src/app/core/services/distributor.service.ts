@@ -30,16 +30,21 @@ export function missingTargetDistributorIds(distributorIds: number[], coveredIds
 export class DistributorService {
   readonly distributors = signal<Distributor[]>([]);
   readonly stats = signal<DistributorStats[]>([]);
+  readonly historicalGoalPayments = signal(new Map<number, number>());
   readonly openingDebts = signal<Map<number, number>>(new Map());
 
   async load(): Promise<void> {
-    const [d, s, opening] = await Promise.all([
+    const [d, s, opening, historical] = await Promise.all([
       supabase.from('distributors').select('*').order('id'),
       supabase.from('distributor_stats').select('*').order('distributor_id'),
       supabase.rpc('current_month_opening_debts'),
+      supabase.from('targets').select('distributor_id,historical_paid').eq('period', this.currentPeriod()),
     ]);
     if (!d.error && d.data) this.distributors.set(d.data as Distributor[]);
     if (!s.error && s.data) this.stats.set(s.data as DistributorStats[]);
+    if (!historical.error && historical.data) {
+      this.historicalGoalPayments.set(new Map(historical.data.map(row => [row.distributor_id, Number(row.historical_paid)])));
+    }
     this.openingDebts.set(new Map((opening.error ? [] : opening.data ?? []).map((row: { distributor_id: number; amount: number }) => [row.distributor_id, Number(row.amount)])));
   }
 
@@ -71,10 +76,10 @@ export class DistributorService {
     return null;
   }
 
-  async setTarget(distributorId: number, period: string, amount: number): Promise<string | null> {
+  async setTarget(distributorId: number, period: string, amount: number, historicalPaid: number): Promise<string | null> {
     const { error } = await supabase
       .from('targets')
-      .upsert({ distributor_id: distributorId, period, amount }, { onConflict: 'distributor_id,period' });
+      .upsert({ distributor_id: distributorId, period, amount, historical_paid: historicalPaid }, { onConflict: 'distributor_id,period' });
     if (error) return error.message;
     await this.load();
     return null;
